@@ -426,7 +426,6 @@ def create_firmware_archive(
         raise ToolkitError(f"output path already exists; refusing to overwrite: {output}")
     if output.suffix.lower() != ".zip":
         raise ToolkitError("firmware release archive must use a .zip extension")
-    output.parent.mkdir(parents=True, exist_ok=True)
     notices_path = verified.root / THIRD_PARTY_NOTICES_NAME
     if not notices_path.is_file():
         raise ToolkitError(
@@ -438,19 +437,37 @@ def create_firmware_archive(
     ]
     files.extend((segment.path, segment.relative_path) for segment in verified.segments)
     try:
-        with zipfile.ZipFile(
-            output,
-            mode="x",
-            compression=zipfile.ZIP_DEFLATED,
-            compresslevel=9,
-        ) as archive:
-            for source, relative in files:
-                info = zipfile.ZipInfo(relative, date_time=(1980, 1, 1, 0, 0, 0))
-                info.compress_type = zipfile.ZIP_DEFLATED
-                info.external_attr = 0o100644 << 16
-                archive.writestr(info, source.read_bytes())
+        output.parent.mkdir(parents=True, exist_ok=True)
+        handle = output.open("xb")
     except OSError as exc:
         raise ToolkitError(f"cannot create firmware release archive: {exc}") from exc
+
+    # Claim the file before initializing ZIP output, so cleanup only removes
+    # our own incomplete archive and runs after both handles have closed.
+    try:
+        with handle:
+            with zipfile.ZipFile(
+                handle,
+                mode="w",
+                compression=zipfile.ZIP_DEFLATED,
+                compresslevel=9,
+            ) as archive:
+                for source, relative in files:
+                    info = zipfile.ZipInfo(relative, date_time=(1980, 1, 1, 0, 0, 0))
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = 0o100644 << 16
+                    archive.writestr(info, source.read_bytes())
+    except BaseException as exc:
+        try:
+            output.unlink()
+        except OSError as cleanup_error:
+            raise ToolkitError(
+                f"firmware archive creation failed: {exc}; "
+                f"cannot remove incomplete archive {output}: {cleanup_error}"
+            ) from exc
+        if isinstance(exc, OSError):
+            raise ToolkitError(f"cannot create firmware release archive: {exc}") from exc
+        raise
     return output
 
 

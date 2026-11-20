@@ -3,6 +3,7 @@ import json
 import shutil
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -18,6 +19,7 @@ from exoanchor_toolkit.firmware import (
 )
 from exoanchor_toolkit.identity import ChipIdentity
 from exoanchor_toolkit.ports import PortInfo
+from exoanchor_toolkit.releases import open_firmware_package
 
 
 OFFSETS = {
@@ -370,6 +372,138 @@ flash_authorization = "allowed only after exact identity recheck"
                     *(segment.relative_path for segment in verified.segments),
                 },
             )
+
+    def _archive_fixture(self):
+        package = self.root / "package"
+        create_firmware_package(self.build, package)
+        return package, (self.root / "release.zip").resolve()
+
+    def _assert_archive_retry_valid(self, package, output):
+        self.assertFalse(output.exists())
+        self.assertEqual(create_firmware_archive(package, output), output)
+        with open_firmware_package(output) as verified:
+            self.assertEqual(verified.version, "0.87.3-dev")
+            self.assertEqual(len(verified.segments), 4)
+
+    def test_archive_late_read_failure_removes_partial_output_before_retry(self):
+        package, output = self._archive_fixture()
+        last_image = load_firmware_package(package).segments[-1].path
+        original_read = Path.read_bytes
+
+        def fail_last_image(path):
+            if path == last_image:
+                self.assertGreater(output.stat().st_size, 0)
+                raise OSError("last image cannot be read")
+            return original_read(path)
+
+        with mock.patch.object(Path, "read_bytes", autospec=True, side_effect=fail_last_image):
+            with self.assertRaisesRegex(ToolkitError, "last image cannot be read"):
+                create_firmware_archive(package, output)
+        self._assert_archive_retry_valid(package, output)
+
+    def test_archive_partial_write_failure_removes_output_before_retry(self):
+        package, output = self._archive_fixture()
+        original_write = zipfile.ZipFile.writestr
+        calls = []
+
+        def fail_second_entry(archive, *args, **kwargs):
+            calls.append(args[0])
+            if len(calls) == 2:
+                archive.fp.write(b"partial entry")
+                raise OSError("archive disk full")
+            return original_write(archive, *args, **kwargs)
+
+        with mock.patch.object(zipfile.ZipFile, "writestr", autospec=True, side_effect=fail_second_entry):
+            with self.assertRaisesRegex(ToolkitError, "archive disk full"):
+                create_firmware_archive(package, output)
+        self.assertEqual(len(calls), 2)
+        self._assert_archive_retry_valid(package, output)
+
+    def test_archive_finalize_failure_closes_handle_before_removing_output(self):
+        package, output = self._archive_fixture()
+        handles = []
+        original_unlink = Path.unlink
+
+        def fail_finalize(archive):
+            handles.append(archive.fp)
+            archive.fp.write(b"partial central directory")
+            raise OSError("cannot finish archive")
+
+        def unlink_closed_archive(path, *args, **kwargs):
+            self.assertTrue(handles[0].closed)
+            return original_unlink(path, *args, **kwargs)
+
+        with mock.patch.object(zipfile.ZipFile, "_write_end_record", autospec=True, side_effect=fail_finalize), \
+                mock.patch.object(Path, "unlink", autospec=True, side_effect=unlink_closed_archive):
+            with self.assertRaisesRegex(ToolkitError, "cannot finish archive"):
+                create_firmware_archive(package, output)
+        self.assertEqual(len(handles), 1)
+        self.assertTrue(handles[0].closed)
+        self._assert_archive_retry_valid(package, output)
+
+    def test_archive_cancellation_removes_output_and_propagates_interrupt(self):
+        package, output = self._archive_fixture()
+        original_read = Path.read_bytes
+
+        def cancel_after_manifest(path):
+            if path.name == THIRD_PARTY_NOTICES_NAME:
+                raise KeyboardInterrupt
+            return original_read(path)
+
+        with mock.patch.object(Path, "read_bytes", autospec=True, side_effect=cancel_after_manifest):
+            with self.assertRaises(KeyboardInterrupt):
+                create_firmware_archive(package, output)
+        self._assert_archive_retry_valid(package, output)
+
+    def test_existing_archive_is_preserved(self):
+        package, output = self._archive_fixture()
+        output.write_bytes(b"existing release")
+        with self.assertRaisesRegex(ToolkitError, "refusing to overwrite"):
+            create_firmware_archive(package, output)
+        self.assertEqual(output.read_bytes(), b"existing release")
+
+    def test_competing_archive_creation_is_preserved(self):
+        package, output = self._archive_fixture()
+        original_exists = Path.exists
+
+        def create_after_existence_check(path):
+            exists = original_exists(path)
+            if path == output and not exists:
+                path.write_bytes(b"another process owns this file")
+            return exists
+
+        with mock.patch.object(Path, "exists", autospec=True, side_effect=create_after_existence_check):
+            with self.assertRaises(ToolkitError):
+                create_firmware_archive(package, output)
+        self.assertEqual(output.read_bytes(), b"another process owns this file")
+
+    def test_archive_constructor_failure_cleans_owned_file(self):
+        package, output = self._archive_fixture()
+        handles = []
+
+        def fail_constructor(file, *args, **kwargs):
+            if hasattr(file, "write"):
+                handles.append(file)
+                file.write(b"partial constructor output")
+            raise OSError("cannot initialize archive writer")
+
+        with mock.patch("exoanchor_toolkit.firmware.zipfile.ZipFile", side_effect=fail_constructor):
+            with self.assertRaisesRegex(ToolkitError, "cannot initialize archive writer"):
+                create_firmware_archive(package, output)
+        self.assertTrue(all(handle.closed for handle in handles))
+        self._assert_archive_retry_valid(package, output)
+
+    def test_archive_cleanup_failure_reports_original_error_and_path(self):
+        package, output = self._archive_fixture()
+        with mock.patch.object(Path, "read_bytes", side_effect=OSError("source image unreadable")), \
+                mock.patch.object(Path, "unlink", side_effect=PermissionError("cleanup denied")):
+            with self.assertRaises(ToolkitError) as raised:
+                create_firmware_archive(package, output)
+        message = str(raised.exception)
+        self.assertIn("source image unreadable", message)
+        self.assertIn("cleanup denied", message)
+        self.assertIn(str(output), message)
+        self.assertTrue(output.exists())
 
     def test_uart_flash_reacquires_exact_device_and_verifies_runtime(self):
         package_path = self.root / "package"

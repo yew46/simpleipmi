@@ -227,6 +227,19 @@ can fix the build and rerun the same command. Existing output directories are
 preserved. If cleanup itself fails, the error identifies the incomplete directory
 that needs attention before retrying.
 
+To create a release ZIP from the verified package with the Toolkit Python API:
+
+```python
+from exoanchor_toolkit.firmware import create_firmware_archive
+
+create_firmware_archive("./firmware-package", "./firmware-release.zip")
+```
+
+If a read/write error or keyboard cancellation interrupts archive creation, the
+Toolkit closes and removes its incomplete ZIP so you can retry the same output
+path. Existing archives are preserved. A cleanup failure reports the remaining
+archive path and the original error.
+
 ## Repository layout
 
 ```text
