@@ -517,7 +517,11 @@ def _extract_archive(archive: Path, destination: Path) -> Path:
 def open_firmware_package(
     package: str | Path,
 ) -> Iterator[FirmwarePackage]:
-    path = Path(package).expanduser().resolve()
+    path = Path(package).expanduser()
+    try:
+        path = path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ToolkitError(f"cannot locate firmware package {path}: {exc}") from exc
     if path.suffix.lower() != ".zip":
         yield load_firmware_package(path)
         return

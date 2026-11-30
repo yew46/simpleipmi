@@ -1,4 +1,6 @@
+import contextlib
 import hashlib
+import io
 import json
 import shutil
 import tempfile
@@ -7,6 +9,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+from exoanchor_toolkit import cli
 from exoanchor_toolkit.errors import ToolkitError
 from exoanchor_toolkit.firmware import (
     MANIFEST_NAME,
@@ -310,6 +313,160 @@ flash_authorization = "allowed only after exact identity recheck"
         package.segments[-1].path.write_bytes(b"corrupt")
         with self.assertRaisesRegex(ToolkitError, "size mismatch|SHA-256 mismatch"):
             load_firmware_package(output)
+
+    def _image_read_fixture(self):
+        manifest = create_firmware_package(self.build, self.root / "package")
+        image = load_firmware_package(manifest).segments[0].path
+        return manifest, image, image.read_bytes()
+
+    def _deny_image_read(self, image, error):
+        original_open = Path.open
+
+        def open_path(path, *args, **kwargs):
+            if path == image and args and args[0] == "rb":
+                raise error
+            return original_open(path, *args, **kwargs)
+
+        return mock.patch.object(Path, "open", autospec=True, side_effect=open_path)
+
+    def _assert_firmware_cli_error(self, arguments, path):
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            result = cli.main(["firmware", *arguments])
+        self.assertEqual(result, 2)
+        self.assertEqual(output.getvalue(), "")
+        self.assertIn("error:", errors.getvalue())
+        self.assertIn(str(path), errors.getvalue())
+        self.assertNotIn("Traceback", errors.getvalue())
+
+    def test_unreadable_image_reports_context_and_can_be_retried(self):
+        manifest, image, original = self._image_read_fixture()
+        denied = PermissionError("image access denied")
+        with self._deny_image_read(image, denied):
+            with self.assertRaisesRegex(ToolkitError, "cannot read firmware segment") as raised:
+                load_firmware_package(manifest)
+        self.assertIn(str(image), str(raised.exception))
+        self.assertIs(raised.exception.__cause__, denied)
+        self.assertEqual(image.read_bytes(), original)
+        self.assertEqual(load_firmware_package(manifest).segments[0].size, len(original))
+
+    def test_unreadable_image_cli_commands_fail_before_hardware_access(self):
+        manifest, image, original = self._image_read_fixture()
+        commands = [
+            ["verify", str(manifest)], ["inspect", str(manifest)],
+            ["flash", str(manifest), "--transport", "uart", "--port", "/dev/test", "--dry-run"],
+        ]
+        with self._deny_image_read(image, PermissionError("image access denied")), \
+                mock.patch.object(cli, "flash_firmware") as flash, \
+                mock.patch.object(cli, "load_board_identity_credential") as identity, \
+                mock.patch.object(cli, "DeviceHttpClient") as http:
+            for arguments in commands:
+                with self.subTest(command=arguments[0]):
+                    self._assert_firmware_cli_error(arguments, image)
+            flash.assert_not_called()
+            identity.assert_not_called()
+            http.assert_not_called()
+        self.assertEqual(image.read_bytes(), original)
+
+    def test_image_removed_after_stat_reports_read_error_and_allows_retry(self):
+        manifest, image, original = self._image_read_fixture()
+        original_open = Path.open
+
+        def disappear_before_open(path, *args, **kwargs):
+            if path == image and args and args[0] == "rb":
+                path.unlink()
+            return original_open(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", autospec=True, side_effect=disappear_before_open):
+            with self.assertRaisesRegex(ToolkitError, "cannot read firmware segment") as raised:
+                load_firmware_package(manifest)
+        self.assertIsInstance(raised.exception.__cause__, FileNotFoundError)
+        image.write_bytes(original)
+        self.assertEqual(load_firmware_package(manifest).segments[0].path.read_bytes(), original)
+
+    def test_mid_hash_read_failure_closes_image_and_preserves_contents(self):
+        manifest, image, original = self._image_read_fixture()
+        original_open = Path.open
+        readers = []
+
+        class FailingReader:
+            def __init__(self, handle):
+                self.handle = handle
+                self.reads = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                self.handle.close()
+
+            def read(self, size):
+                self.reads += 1
+                if self.reads > 1:
+                    raise OSError("I/O failure while hashing")
+                return self.handle.read(64)
+
+        def open_with_read_failure(path, *args, **kwargs):
+            handle = original_open(path, *args, **kwargs)
+            if path == image and args and args[0] == "rb":
+                reader = FailingReader(handle)
+                readers.append(reader)
+                return reader
+            return handle
+
+        with mock.patch.object(Path, "open", autospec=True, side_effect=open_with_read_failure):
+            with self.assertRaisesRegex(ToolkitError, "I/O failure while hashing"):
+                load_firmware_package(manifest)
+        self.assertEqual(len(readers), 1)
+        self.assertEqual(readers[0].reads, 2)
+        self.assertTrue(readers[0].handle.closed)
+        self.assertEqual(image.read_bytes(), original)
+        self.assertEqual(load_firmware_package(manifest).segments[0].size, len(original))
+
+    def test_image_symlink_loop_is_reported_without_losing_package_files(self):
+        manifest, image, original = self._image_read_fixture()
+        image.unlink()
+        try:
+            image.symlink_to(image.name)
+        except OSError as exc:
+            self.skipTest(f"symlink creation unavailable: {exc}")
+        with self.assertRaisesRegex(ToolkitError, "firmware segment"):
+            load_firmware_package(manifest)
+        self._assert_firmware_cli_error(["verify", str(manifest)], image)
+        self.assertTrue(image.is_symlink())
+        image.unlink()
+        image.write_bytes(original)
+        self.assertEqual(load_firmware_package(manifest).segments[0].size, len(original))
+
+    def test_manifest_symlink_loop_is_reported_by_loader_and_cli(self):
+        manifest, image, original = self._image_read_fixture()
+        loop = (self.root / "manifest-loop.json").absolute()
+        try:
+            loop.symlink_to(loop.name)
+        except OSError as exc:
+            self.skipTest(f"symlink creation unavailable: {exc}")
+        with self.assertRaisesRegex(ToolkitError, "firmware manifest"):
+            load_firmware_package(loop)
+        self._assert_firmware_cli_error(["inspect", str(loop)], loop)
+        self.assertEqual(image.read_bytes(), original)
+        self.assertEqual(load_firmware_package(manifest).version, "0.87.3-dev")
+
+    def test_changed_and_missing_images_keep_specific_validation_errors(self):
+        manifest, image, original = self._image_read_fixture()
+        for contents, message in ((None, "cannot read firmware segment"), (b"", "empty"),
+                                  (original + b"x", "size mismatch"),
+                                  (b"\xff" * len(original), "SHA-256 mismatch")):
+            with self.subTest(message=message):
+                if contents is None:
+                    image.unlink()
+                else:
+                    image.write_bytes(contents)
+                try:
+                    with self.assertRaisesRegex(ToolkitError, message):
+                        load_firmware_package(manifest)
+                finally:
+                    image.write_bytes(original)
+        self.assertEqual(load_firmware_package(manifest).segments[0].path.read_bytes(), original)
 
     def test_path_escape_is_rejected(self):
         output = self.root / "package"

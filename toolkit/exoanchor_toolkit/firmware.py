@@ -5,6 +5,7 @@ import importlib.metadata
 import importlib.util
 import json
 import shutil
+import stat
 import subprocess
 import sys
 import zipfile
@@ -122,9 +123,12 @@ def _read_json(path: Path) -> dict[str, object]:
 
 def _manifest_path(package: str | Path) -> Path:
     path = Path(package).expanduser()
-    if path.is_dir():
-        path = path / MANIFEST_NAME
-    return path.resolve()
+    try:
+        if path.is_dir():
+            path = path / MANIFEST_NAME
+        return path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ToolkitError(f"cannot locate firmware manifest {path}: {exc}") from exc
 
 
 def load_firmware_package(package: str | Path) -> FirmwarePackage:
@@ -207,14 +211,19 @@ def load_firmware_package(package: str | Path) -> FirmwarePackage:
         relative_path = Path(relative)
         if relative_path.is_absolute() or ".." in relative_path.parts:
             raise ToolkitError(f"unsafe firmware file path: {relative}")
-        path = (root / relative_path).resolve()
+        path = root / relative_path
+        try:
+            path = path.resolve()
+        except (OSError, RuntimeError) as exc:
+            raise ToolkitError(f"cannot resolve firmware segment {path}: {exc}") from exc
         if not path.is_relative_to(root):
             raise ToolkitError(f"firmware file escapes package: {relative}")
         try:
-            actual_size = path.stat().st_size
+            file_info = path.stat()
         except OSError as exc:
             raise ToolkitError(f"cannot read firmware segment {path}: {exc}") from exc
-        if not path.is_file() or actual_size <= 0:
+        actual_size = file_info.st_size
+        if not stat.S_ISREG(file_info.st_mode) or actual_size <= 0:
             raise ToolkitError(f"firmware segment is empty or not a file: {path}")
 
         expected_size = item.get("size")
@@ -230,7 +239,10 @@ def load_firmware_package(package: str | Path) -> FirmwarePackage:
             ch not in "0123456789abcdef" for ch in expected_hash
         ):
             raise ToolkitError(f"invalid SHA-256 for {relative}")
-        actual_hash = sha256_file(path)
+        try:
+            actual_hash = sha256_file(path)
+        except OSError as exc:
+            raise ToolkitError(f"cannot read firmware segment {path}: {exc}") from exc
         if actual_hash != expected_hash:
             raise ToolkitError(
                 f"SHA-256 mismatch for {relative}: expected {expected_hash}, "

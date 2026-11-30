@@ -215,6 +215,20 @@ fail, the Toolkit reports the error and leaves the existing package in place.
 After an interrupted transfer,
 rerun the download command; an incomplete archive is not used as a cache hit.
 
+### Verify firmware files
+
+Check an existing package directory or ZIP before use:
+
+```bash
+exoanchor-toolkit firmware verify './firmware-package'
+```
+
+Verification reports the affected path when an image becomes unreadable or
+disappears during hashing, or when a package path contains a symlink loop.
+Correct the path or permissions, or restore the image from the original package,
+then rerun verification. These failures return exit code 2. Verification also
+rejects image size or SHA-256 mismatches.
+
 ### Package a local firmware build
 
 ```bash
