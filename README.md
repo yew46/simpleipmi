@@ -229,6 +229,12 @@ Correct the path or permissions, or restore the image from the original package,
 then rerun verification. These failures return exit code 2. Verification also
 rejects image size or SHA-256 mismatches.
 
+In the local web interface, changing the package path clears its previous
+verification result. Verification progress and errors appear in the firmware
+summary. If you change the path while an operation is running, its result will
+not replace the summary for your new selection. Changing the package while the
+flash confirmation dialog is open requires confirming the new selection again.
+
 ### Package a local firmware build
 
 ```bash

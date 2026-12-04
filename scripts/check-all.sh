@@ -53,6 +53,7 @@ node "$REPO_DIR/device/ESP32P4/firmware/security-tests/test_stream_endpoint.mjs"
 
 run_toolkit_tests
 node "$REPO_DIR/toolkit/tests/test_ui_activity_log.mjs"
+node "$REPO_DIR/toolkit/tests/test_ui_firmware_state.mjs"
 "$REPO_DIR/scripts/check-repository-hygiene.sh"
 
 if git -C "$REPO_DIR" rev-parse --verify main >/dev/null 2>&1; then

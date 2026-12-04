@@ -257,7 +257,7 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#151b20}tbody tr.selected{back
 <script nonce="{{CSP_NONCE}}">
 const token=new URLSearchParams(location.search).get("token")||"";
 const $=id=>document.getElementById(id);
-const state={busy:false,transport:"network",serialBaud:115200,networkMode:"dhcp",networkConnected:false,devices:[],selectedDevice:null,releases:[],versionsLoaded:false};
+const state={busy:false,transport:"network",serialBaud:115200,networkMode:"dhcp",networkConnected:false,devices:[],selectedDevice:null,releases:[],versionsLoaded:false,firmwareRevision:0};
 const apiButtons=()=>[...document.querySelectorAll("button")].filter(button=>!button.closest(".nav")&&!button.closest(".segmented"));
 let activityScrollPending=false;
 
@@ -503,7 +503,14 @@ function confirmAction(title,text,buttonText="确认"){
   });
 }
 async function choosePackage(){
-  try{const result=await callApi("/api/firmware/choose",{},"SELECTING FILE");$("packagePath").value=result.path;log("已选择固件清单","ok")}catch(_){}
+  const revision=state.firmwareRevision;
+  try{
+    const result=await callApi("/api/firmware/choose",{},"SELECTING FILE");
+    if(revision!==state.firmwareRevision)return;
+    $("packagePath").value=result.path;
+    resetFirmwareSummary();
+    log("已选择固件清单","ok");
+  }catch(_){}
 }
 function renderFirmwareVersions(releases,previous=""){
   const select=$("releaseVersion");select.replaceChildren();
@@ -528,24 +535,64 @@ async function loadFirmwareVersions(force=false){
 }
 async function downloadFirmware(){
   const tag=$("releaseVersion").value;if(!tag){log("请先读取并选择固件版本","warn");return}
+  const revision=state.firmwareRevision;
+  setFirmwareStatus("下载中");
   try{
     const result=await callApi("/api/firmware/download",{repository:"wxffxx/ExoAnchor",tag},"DOWNLOADING");
-    const downloaded=result.download;$("packagePath").value=downloaded.directory;renderFirmware(downloaded.package);
+    if(revision!==state.firmwareRevision)return;
+    const downloaded=result.download;
+    $("packagePath").value=downloaded.directory;
+    resetFirmwareSummary();
+    renderFirmware(downloaded.package);
     log(`${downloaded.cached?"已使用缓存":"已下载"} GitHub Release ${downloaded.release.tag}，完整性校验通过`,"ok");
-  }catch(_){}
+  }catch(error){
+    if(revision===state.firmwareRevision)setFirmwareStatus("下载失败",error.message||String(error));
+  }
+}
+function setFirmwareStatus(status,detail=""){
+  const entries=[["状态",status]];
+  if(detail)entries.push(["错误",detail]);
+  showSummary($("firmwareSummary"),entries);
+}
+function resetFirmwareSummary(){
+  state.firmwareRevision+=1;
+  setFirmwareStatus("尚未校验");
 }
 function renderFirmware(packageInfo){
   showSummary($("firmwareSummary"),[["状态","校验通过"],["Version",packageInfo.version],["Board",packageInfo.board],["Chip",packageInfo.chip],["Flash",`${packageInfo.flash_size} · ${packageInfo.flash_mode}/${packageInfo.flash_frequency}`],["Segments",packageInfo.segments.length]]);
 }
 async function verifyFirmware(){
-  try{const result=await callApi("/api/firmware/verify",{package:$("packagePath").value},"VERIFYING");renderFirmware(result.package);log(`固件包校验通过：${result.package.board} ${result.package.version}`,"ok")}catch(_){}
+  const revision=state.firmwareRevision;
+  const path=$("packagePath").value.trim();
+  setFirmwareStatus("校验中");
+  try{
+    const result=await callApi("/api/firmware/verify",{package:path},"VERIFYING");
+    if(revision!==state.firmwareRevision)return;
+    renderFirmware(result.package);
+    log(`固件包校验通过：${result.package.board} ${result.package.version}`,"ok");
+  }catch(error){
+    if(revision===state.firmwareRevision)setFirmwareStatus("校验失败",error.message||String(error));
+  }
 }
 async function flashFirmware(){
   const path=$("packagePath").value.trim();if(!path){log("请先选择固件包","warn");return}
+  const revision=state.firmwareRevision;
   const network=state.transport==="network";
   const description=network?"将上传已校验的应用镜像到设备 OTA 分区，完成后设备会自动重启。":"只写入固件清单中的分段，不执行整片擦除。";
   const accepted=await confirmAction(network?"网络更新固件":"UART 烧录固件",`目标：${network?$("deviceTarget").value:selectedPort()}\n固件：${path}\n\n${description}`,network?"上传并重启":"开始烧录");if(!accepted)return;
-  try{const result=await callApi("/api/firmware/flash",{...transportPayload(),package:path,baud:$("flashBaud").value,identity_registry:$("identityRegistry").value,board_record:$("boardRecord").value,reboot:true},network?"UPLOADING OTA":"FLASHING UART");renderFirmware(result.package);(result.output||[]).forEach(line=>log(line));log(`${network?"网络更新":"UART 烧录"}完成：${result.package.version}`,"ok")}catch(_){}
+  if(revision!==state.firmwareRevision){
+    log("固件包已更改，请重新确认更新","warn");
+    return;
+  }
+  setFirmwareStatus(network?"网络更新中":"烧录中");
+  try{
+    const result=await callApi("/api/firmware/flash",{...transportPayload(),package:path,baud:$("flashBaud").value,identity_registry:$("identityRegistry").value,board_record:$("boardRecord").value,reboot:true},network?"UPLOADING OTA":"FLASHING UART");
+    (result.output||[]).forEach(line=>log(line));
+    log(`${network?"网络更新":"UART 烧录"}完成：${result.package.version}`,"ok");
+    if(revision===state.firmwareRevision)renderFirmware(result.package);
+  }catch(error){
+    if(revision===state.firmwareRevision)setFirmwareStatus("更新失败",error.message||String(error));
+  }
 }
 
 document.querySelectorAll(".nav button").forEach(button=>button.addEventListener("click",()=>{
@@ -571,6 +618,7 @@ $("saveNetworkConfig").addEventListener("click",saveNetworkConfiguration);
 $("saveDeviceLabel").addEventListener("click",saveDeviceLabel);
 $("openDevice").addEventListener("click",()=>{if(state.selectedDevice)window.open(state.selectedDevice.web_url,"_blank","noopener")});
 $("choosePackage").addEventListener("click",choosePackage);
+$("packagePath").addEventListener("input",resetFirmwareSummary);
 $("refreshVersions").addEventListener("click",()=>loadFirmwareVersions(true));
 $("downloadFirmware").addEventListener("click",downloadFirmware);
 $("verifyFirmware").addEventListener("click",verifyFirmware);
