@@ -380,16 +380,25 @@ def _command_firmware(args: argparse.Namespace) -> int:
                         if args.transport == "uart"
                         else "Toolkit will upload the verified application image "
                         "to the inactive OTA partition."
-                    )
+                    ),
+                    file=sys.stderr if args.json else sys.stdout,
                 )
-                entered = input(f"Type `{expected}` to continue: ").strip()
+                prompt = f"Type `{expected}` to continue: "
+                if args.json:
+                    print(prompt, end="", file=sys.stderr, flush=True)
+                    entered = input().strip()
+                else:
+                    entered = input(prompt).strip()
                 if entered != expected:
                     raise ToolkitError("flash cancelled")
+            output: list[str] = []
+            verification: dict[str, object] | None = None
             if args.transport == "uart":
-                flash_firmware(
+                verification = flash_firmware(
                     package,
                     target,
                     args.baud,
+                    output=output.append if args.json else None,
                     identity_registry=args.identity_registry,
                     board_record=args.board_record,
                 )
@@ -398,7 +407,20 @@ def _command_firmware(args: argparse.Namespace) -> int:
                     package,
                     reboot=not args.no_reboot,
                 ):
-                    print(line)
+                    if args.json:
+                        output.append(line)
+                    else:
+                        print(line)
+            if args.json:
+                result = {
+                    "package": package.to_dict(),
+                    "transport": args.transport,
+                    "target": target,
+                    "output": output,
+                }
+                if verification is not None:
+                    result["verification"] = verification
+                _print_json(result)
             return 0
 
     raise ToolkitError(f"unknown firmware command: {command}")

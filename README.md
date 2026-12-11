@@ -243,6 +243,13 @@ summary. If you change the path while an operation is running, its result will
 not replace the summary for your new selection. Changing the package while the
 flash confirmation dialog is open requires confirming the new selection again.
 
+For scripts that perform a confirmed flash, `firmware flash ... --yes --json`
+prints one JSON result containing `package`, `transport`, `target`, and captured
+`output` lines. Successful UART runtime checks also appear under `verification`.
+Without `--yes`, interactive confirmation goes to stderr in JSON mode. Failures
+use a nonzero exit status and an error on stderr instead of a success document.
+The existing `--dry-run --json` output continues to describe the proposed command.
+
 ### Package a local firmware build
 
 ```bash
