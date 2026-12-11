@@ -464,11 +464,17 @@ def create_firmware_archive(
                 compression=zipfile.ZIP_DEFLATED,
                 compresslevel=9,
             ) as archive:
+                written: set[str] = set()
                 for source, relative in files:
+                    # A valid manifest can reuse one image at several offsets.
+                    # ZIP members must remain unique for safe extraction.
+                    if relative in written:
+                        continue
                     info = zipfile.ZipInfo(relative, date_time=(1980, 1, 1, 0, 0, 0))
                     info.compress_type = zipfile.ZIP_DEFLATED
                     info.external_attr = 0o100644 << 16
                     archive.writestr(info, source.read_bytes())
+                    written.add(relative)
     except BaseException as exc:
         try:
             output.unlink()
