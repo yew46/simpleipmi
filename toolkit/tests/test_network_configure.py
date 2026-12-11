@@ -100,6 +100,37 @@ class FakeHttpClient:
 
 
 class NetworkConfigureTests(unittest.TestCase):
+    def test_dhcp_does_not_commit_an_unusable_runtime_address(self) -> None:
+        for address in ("0.0.0.0", "127.0.0.1", "224.0.0.1", "255.255.255.255", "invalid"):
+            with self.subTest(address=address):
+                provisioner = FakeProvisioner()
+                provisioner.snapshot.runtime["ip"] = address
+                with self.assertRaisesRegex(ToolkitError, "was not saved"):
+                    configure_network(
+                        provisioner,
+                        NetworkConfiguration(mode="dhcp"),
+                        transport="uart",
+                        target="/dev/test",
+                        verify_timeout=0.15,
+                        monotonic=StepClock(),
+                        sleeper=lambda _: None,
+                    )
+                self.assertNotIn("commit", provisioner.calls)
+
+    def test_dhcp_accepts_valid_addresses_including_autoip(self) -> None:
+        for address in ("192.0.2.240", "198.51.100.2", "169.254.1.2"):
+            with self.subTest(address=address):
+                provisioner = FakeProvisioner()
+                provisioner.snapshot.runtime["ip"] = address
+                result = configure_network(
+                    provisioner,
+                    NetworkConfiguration(mode="dhcp"),
+                    transport="uart",
+                    target="/dev/test",
+                )
+                self.assertIn("commit", provisioner.calls)
+                self.assertEqual(result.snapshot.runtime["ip"], address)
+
     def test_static_conflict_check_is_not_ready_to_commit(self) -> None:
         checking = NetworkSnapshot(
             runtime={

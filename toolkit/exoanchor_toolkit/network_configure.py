@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import math
 import time
 from dataclasses import dataclass
@@ -158,7 +159,14 @@ def _snapshot_is_ready(
     elif config_state != "pending":
         return False
     address = snapshot.runtime.get("ipv4") or snapshot.runtime.get("ip") or ""
-    if not address or address == "none":
+    try:
+        parsed_address = ipaddress.IPv4Address(address)
+    except ipaddress.AddressValueError:
+        return False
+    # A connected link does not guarantee a usable DHCP address yet. Keep
+    # AutoIP addresses valid, but never confirm an unspecified/non-unicast IP.
+    first_octet = parsed_address.packed[0]
+    if first_octet in {0, 127} or first_octet >= 224:
         return False
     return expected_address is None or address == expected_address
 
