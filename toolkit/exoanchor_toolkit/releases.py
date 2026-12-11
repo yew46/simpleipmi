@@ -481,6 +481,9 @@ def _extract_archive(archive: Path, destination: Path) -> Path:
                     relative.is_absolute()
                     or ".." in relative.parts
                     or "\\" in entry.filename
+                    # Colons can reset the drive or address an alternate data
+                    # stream on Windows, even in an otherwise relative path.
+                    or any(":" in part for part in relative.parts)
                     or stat.S_ISLNK(mode)
                 ):
                     raise ToolkitError(
