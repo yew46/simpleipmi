@@ -9,6 +9,8 @@ from pathlib import Path
 import ssl
 from urllib.request import HTTPSHandler
 
+from .errors import ToolkitError
+
 
 class _PairedConnection(HTTPSConnection):
     def __init__(self, *args, paired_digest: bytes, **kwargs):
@@ -27,11 +29,15 @@ def verified_tls_context(certificate_file: str | None = None) -> tuple[ssl.SSLCo
     """Return chain verification plus an optional physically paired leaf digest."""
     if not certificate_file:
         return ssl.create_default_context(), None
-    pem = Path(certificate_file).expanduser().read_text(encoding="ascii")
-    if pem.count("-----BEGIN CERTIFICATE-----") != 1:
-        raise ValueError("pairing file must contain exactly one device certificate")
-    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest()
-    context = ssl.create_default_context(cafile=str(Path(certificate_file).expanduser()))
+    path = Path(certificate_file).expanduser()
+    try:
+        pem = path.read_text(encoding="ascii")
+        if pem.count("-----BEGIN CERTIFICATE-----") != 1:
+            raise ValueError("pairing file must contain exactly one device certificate")
+        digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest()
+        context = ssl.create_default_context(cafile=str(path))
+    except (OSError, ValueError) as exc:
+        raise ToolkitError(f"cannot load device pairing certificate {path}: {exc}") from exc
     # The leaf digest identifies this device when DHCP changes its IP. Chain,
     # signature and validity checks remain enabled. Check the pin before send.
     context.check_hostname = False
