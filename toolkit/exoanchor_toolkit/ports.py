@@ -98,7 +98,7 @@ def match_port_identity(
     """Find the same USB device after re-enumeration without guessing.
 
     A USB serial number plus VID/PID is stable across device-path changes. If
-    no serial number is available, only the original path is accepted. Never
+    no serial number is available, require the original path and USB IDs. Never
     fall back to another merely likely ExoAnchor port because production and
     recovery workflows commonly have more than one board attached.
     """
@@ -112,7 +112,13 @@ def match_port_identity(
             and item.serial_number == identity.serial_number
         ]
     else:
-        matches = [item for item in available if item.device == identity.device]
+        matches = [
+            item
+            for item in available
+            if item.device == identity.device
+            and item.vid == identity.vid
+            and item.pid == identity.pid
+        ]
     if len(matches) > 1:
         raise ToolkitError(
             "multiple serial ports reported the same USB device identity"

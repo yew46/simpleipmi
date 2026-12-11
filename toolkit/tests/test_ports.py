@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 
 from exoanchor_toolkit.errors import ToolkitError
 from exoanchor_toolkit.ports import (
@@ -59,6 +60,25 @@ class PortResolutionTests(unittest.TestCase):
         self.assertIsNone(
             match_port_identity(original, [port("/dev/cu.other", True)])
         )
+
+    def test_identity_without_serial_rejects_reused_path_for_other_usb_device(self):
+        original = port("/dev/cu.original", True)
+        for returned in (
+            replace(original, vid=0x303A),
+            replace(original, pid=0x1001),
+            replace(original, vid=None, pid=None),
+        ):
+            with self.subTest(vid=returned.vid, pid=returned.pid):
+                self.assertIsNone(match_port_identity(original, [returned]))
+
+    def test_identity_without_serial_accepts_same_path_and_usb_ids(self):
+        original = port("/dev/cu.original", True)
+        returned = replace(original, description="Reconnected ExoAnchor")
+        self.assertEqual(match_port_identity(original, [returned]), returned)
+
+    def test_non_usb_port_without_identity_still_matches_original_path(self):
+        original = port("/dev/ttyS0", False)
+        self.assertEqual(match_port_identity(original, [original]), original)
 
     def test_capture_requires_exact_selected_path(self):
         selected = port("/dev/cu.selected", True, serial_number="board-a")
