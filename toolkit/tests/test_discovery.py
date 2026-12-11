@@ -58,6 +58,30 @@ class FakeDiscoverySocket:
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_protocol_integer_fields_reject_coercible_nonintegers(self):
+        for value in (True, 1.0, "1"):
+            with self.subTest(field="version", value=value):
+                self.assertIsNone(parse_discovery_response(
+                    response("abc", version=value), "192.0.2.223", "abc"
+                ))
+        for value in (True, 443.5, "443", float("inf"), float("nan"), None):
+            with self.subTest(field="http_port", value=value):
+                self.assertIsNone(parse_discovery_response(
+                    response("abc", http_port=value), "192.0.2.223", "abc"
+                ))
+
+    def test_protocol_port_boundaries_and_default_remain_supported(self):
+        for value in (1, 443, 65535):
+            with self.subTest(value=value):
+                device = parse_discovery_response(
+                    response("abc", http_port=value), "192.0.2.223", "abc"
+                )
+                self.assertEqual(device.http_port, value)
+        payload = json.loads(response("abc"))
+        del payload["http_port"]
+        device = parse_discovery_response(json.dumps(payload).encode(), "192.0.2.223", "abc")
+        self.assertEqual(device.http_port, 443)
+
     def test_slow_sends_cannot_exceed_discovery_deadline(self):
         class SlowSocket(FakeDiscoverySocket):
             elapsed = 0.0
