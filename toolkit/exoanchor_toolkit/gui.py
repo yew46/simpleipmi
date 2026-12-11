@@ -158,7 +158,17 @@ def _choose_manifest() -> str:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ToolkitError(f"cannot open the file chooser: {exc}") from exc
     selected = result.stdout.strip()
-    if result.returncode != 0 or not selected:
+    if result.returncode != 0:
+        diagnostic = result.stderr.strip()
+        if (
+            sys.platform == "darwin" and "(-128)" in diagnostic
+        ) or (result.returncode == 1 and not diagnostic):
+            raise ToolkitError("file selection cancelled")
+        raise ToolkitError(
+            f"file chooser failed (exit {result.returncode}): "
+            f"{diagnostic or 'no diagnostic output'}"
+        )
+    if not selected:
         raise ToolkitError("file selection cancelled")
     return str(Path(selected).expanduser().resolve())
 

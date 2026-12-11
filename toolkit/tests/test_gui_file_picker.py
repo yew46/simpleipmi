@@ -88,6 +88,33 @@ class FirmwareFilePickerTests(unittest.TestCase):
             with self.assertRaisesRegex(ToolkitError, "selection cancelled"):
                 gui._choose_manifest()
 
+    def test_native_dialog_failures_preserve_diagnostics(self):
+        cases = (
+            ("darwin", 1, "execution error: application is unavailable (-600)"),
+            ("linux", 1, "cannot open display"),
+            ("win32", 1, "Unable to find type System.Windows.Forms.OpenFileDialog"),
+            ("linux", 2, ""),
+        )
+        for platform, code, diagnostic in cases:
+            with self.subTest(platform=platform, code=code):
+                with self.picker(platform) as run:
+                    run.return_value = subprocess.CompletedProcess(
+                        [], code, "", diagnostic
+                    )
+                    with self.assertRaisesRegex(ToolkitError, "file chooser failed") as raised:
+                        gui._choose_manifest()
+                self.assertIn(str(code), str(raised.exception))
+                if diagnostic:
+                    self.assertIn(diagnostic, str(raised.exception))
+
+    def test_macos_user_cancel_error_remains_a_cancellation(self):
+        with self.picker("darwin") as run:
+            run.return_value = subprocess.CompletedProcess(
+                [], 1, "", "execution error: User canceled. (-128)"
+            )
+            with self.assertRaisesRegex(ToolkitError, "selection cancelled"):
+                gui._choose_manifest()
+
     def test_picker_launch_error_and_timeout_are_reported(self):
         errors = (
             OSError("launcher unavailable"),
