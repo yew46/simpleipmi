@@ -214,14 +214,15 @@ def _asset_from_json(value: object) -> ReleaseAsset | None:
         or state_value != "uploaded"
     ):
         return None
-    try:
-        asset_id = int(value.get("id"))
-        size = int(value.get("size"))
-    except (TypeError, ValueError, OverflowError):
+    asset_id = value.get("id")
+    size = value.get("size")
+    if type(asset_id) is not int or type(size) is not int:
         return None
     if asset_id <= 0 or not 0 < size <= MAX_ARCHIVE_BYTES:
         return None
     digest_value = value.get("digest")
+    if digest_value is not None and not isinstance(digest_value, str):
+        return None
     digest = digest_value if isinstance(digest_value, str) else None
     if digest is not None and not DIGEST_RE.fullmatch(digest):
         return None
@@ -251,9 +252,8 @@ def _release_from_json(
     ] if isinstance(value.get("assets"), list) else []
     if len(assets) != 1:
         return None
-    try:
-        release_id = int(value.get("id"))
-    except (TypeError, ValueError, OverflowError):
+    release_id = value.get("id")
+    if type(release_id) is not int:
         return None
     tag = value.get("tag_name")
     name = value.get("name")
