@@ -173,6 +173,28 @@ class NetworkValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolkitError, "ESP_ERR_INVALID_STATE"):
             NetworkProvisioner(console).apply()
 
+    def test_only_exact_result_tokens_confirm_uart_operations(self):
+        for output in (
+            "network apply not_result=ESP_OK",
+            "network apply result=ESP_OKAY",
+            "network apply result=ESP_OK;error",
+            "network apply result=ESP_ERR_INVALID_STATE previous_result=ESP_OK",
+        ):
+            with self.subTest(output=output):
+                console = FakeConsole({"network apply": output})
+                with self.assertRaisesRegex(ToolkitError, "apply network configuration failed"):
+                    NetworkProvisioner(console).apply()
+
+    def test_exact_result_token_accepts_whitespace_and_following_fields(self):
+        for output in (
+            "result=ESP_OK",
+            "network apply result=ESP_OK\r\n",
+            "network apply result=ESP_OK remaining=120s",
+        ):
+            with self.subTest(output=output):
+                console = FakeConsole({"network apply": output})
+                self.assertEqual(NetworkProvisioner(console).apply(), output)
+
 
 if __name__ == "__main__":
     unittest.main()

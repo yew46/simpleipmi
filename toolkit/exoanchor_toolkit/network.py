@@ -139,7 +139,7 @@ class NetworkProvisioner:
 
     @staticmethod
     def _ensure_ok(output: str, operation: str) -> str:
-        if "result=ESP_OK" not in output:
+        if "result=ESP_OK" not in output.split():
             raise ToolkitError(f"{operation} failed: {output}")
         return output
 
