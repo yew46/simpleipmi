@@ -73,9 +73,11 @@ def _integer(
     value = payload.get(key, default)
     if isinstance(value, bool):
         raise ToolkitError(f"{key} must be an integer")
+    if isinstance(value, float) and not value.is_integer():
+        raise ToolkitError(f"{key} must be an integer")
     try:
         parsed = int(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ToolkitError(f"{key} must be an integer") from exc
     if not minimum <= parsed <= maximum:
         raise ToolkitError(f"{key} must be between {minimum} and {maximum}")
@@ -95,7 +97,7 @@ def _number(
         raise ToolkitError(f"{key} must be a number")
     try:
         parsed = float(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ToolkitError(f"{key} must be a number") from exc
     if not minimum <= parsed <= maximum:
         raise ToolkitError(f"{key} must be between {minimum} and {maximum}")
