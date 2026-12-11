@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from exoanchor_toolkit.errors import ToolkitError
 from exoanchor_toolkit.identity import (
@@ -37,6 +38,20 @@ flash_authorization = "{flash_authorization}"
 
 
 class IdentityGateTests(unittest.TestCase):
+    def test_invalid_registry_encoding_is_reported_as_a_registry_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "registry.toml"
+            path.write_bytes(b"schema_version = 1\n# invalid: \xff")
+            with self.assertRaisesRegex(ToolkitError, "cannot read board identity registry"):
+                load_board_identity_credential(path, "prototype-test")
+
+    def test_registry_resolution_failures_are_contextual_errors(self):
+        for error in (OSError("permission denied"), RuntimeError("symlink loop")):
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(Path, "resolve", side_effect=error):
+                    with self.assertRaisesRegex(ToolkitError, "cannot resolve board identity registry"):
+                        load_board_identity_credential("registry.toml", "prototype-test")
+
     def test_registry_schema_requires_an_integer_version(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "BOARD_IDENTITY_REGISTRY.toml"

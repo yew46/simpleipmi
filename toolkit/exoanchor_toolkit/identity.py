@@ -86,13 +86,18 @@ def load_board_identity_credential(
         )
     record_id = record_id.strip()
 
-    path = Path(registry_path).expanduser().resolve()
+    try:
+        path = Path(registry_path).expanduser().resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ToolkitError(
+            f"cannot resolve board identity registry {registry_path}: {exc}"
+        ) from exc
     try:
         with path.open("rb") as handle:
             document = tomllib.load(handle)
     except FileNotFoundError as exc:
         raise ToolkitError(f"board identity registry does not exist: {path}") from exc
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ToolkitError(f"cannot read board identity registry {path}: {exc}") from exc
 
     schema_version = document.get("schema_version")
