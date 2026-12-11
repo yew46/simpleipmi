@@ -242,6 +242,21 @@ class CliTests(unittest.TestCase):
         self.assertIn("--commit requires --apply", error.getvalue())
         self.assertNotIn(("commit",), provisioner.calls)
 
+    def test_invalid_commit_option_never_connects_or_stages_network_changes(self):
+        commands = [
+            ["dhcp"],
+            ["hostname", "exoanchor-test"],
+            ["static", "192.0.2.223", "255.255.255.0"],
+        ]
+        for command in commands:
+            with self.subTest(command=command):
+                with mock.patch.object(cli, "_network_client") as connect:
+                    with contextlib.redirect_stderr(io.StringIO()) as error:
+                        code = cli.main(["network", *command, "--commit"])
+                self.assertEqual(code, 2)
+                self.assertIn("--commit requires --apply", error.getvalue())
+                connect.assert_not_called()
+
     def test_noninteractive_flash_requires_yes(self):
         with tempfile.TemporaryDirectory() as temp:
             missing = Path(temp) / "missing"

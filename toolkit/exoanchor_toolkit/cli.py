@@ -165,6 +165,8 @@ def _command_discover(args: argparse.Namespace) -> int:
 
 
 def _command_network(args: argparse.Namespace) -> int:
+    if getattr(args, "commit", False) and not getattr(args, "apply", False):
+        raise ToolkitError("--commit requires --apply")
     provisioner = _network_client(args)
     command = args.network_command
     if command == "show":
