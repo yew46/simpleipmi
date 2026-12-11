@@ -562,11 +562,15 @@ def download_firmware_release(
         )
     )
     parent = (
-        Path(output_dir).expanduser().resolve()
+        Path(output_dir).expanduser()
         if output_dir is not None
-        else default_cache_dir().resolve()
+        else default_cache_dir()
     )
-    parent.mkdir(parents=True, exist_ok=True)
+    try:
+        parent = parent.resolve()
+        parent.mkdir(parents=True, exist_ok=True)
+    except (OSError, RuntimeError) as exc:
+        raise ToolkitError(f"cannot prepare firmware cache at {parent}: {exc}") from exc
     target = parent / _safe_target_name(release)
     cached = _load_cached(target, release)
     if cached is not None:
@@ -606,6 +610,8 @@ def download_firmware_release(
             package, reused = _publish_package(extracted, manifest, target, release)
     except FileExistsError as exc:
         raise ToolkitError(f"firmware cache target already exists: {target}") from exc
+    except OSError as exc:
+        raise ToolkitError(f"cannot store firmware cache at {target}: {exc}") from exc
     return DownloadedFirmware(
         repository=repository,
         release=release,
