@@ -698,6 +698,12 @@ class ToolkitRequestHandler(BaseHTTPRequestHandler):
                 {"ok": False, "error": "transfer encoding is not supported"},
             )
             return
+        if len(self.headers.get_all("Content-Length", [])) > 1:
+            self._json(
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "duplicate Content-Length is not supported"},
+            )
+            return
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:

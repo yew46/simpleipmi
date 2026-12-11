@@ -117,6 +117,27 @@ class GuiTransportTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_duplicate_content_length_is_rejected_before_dispatch(self):
+        for lengths in (("2", "2"), ("2", "99")):
+            with self.subTest(lengths=lengths):
+                connection = http.client.HTTPConnection(
+                    *self.server.server_address, timeout=2
+                )
+                try:
+                    connection.putrequest("POST", "/api/ports")
+                    connection.putheader("X-ExoAnchor-Token", self.server.token)
+                    for length in lengths:
+                        connection.putheader("Content-Length", length)
+                    connection.endheaders(b"{}")
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 400)
+                    self.assertEqual(response.getheader("Connection"), "close")
+                    self.assertIn("Content-Length", json.loads(response.read())["error"])
+                finally:
+                    connection.close()
+        self.assertEqual(self.controller.calls, 0)
+        self.assertEqual(self.handler_errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()
