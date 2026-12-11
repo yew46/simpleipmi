@@ -110,12 +110,12 @@ def _transport(payload: dict[str, object]) -> str:
 
 
 def _choose_manifest() -> str:
-    """Open a platform-native file chooser without making Tk a dependency."""
+    """Choose a firmware ZIP or JSON manifest without requiring Tk."""
     if sys.platform == "darwin":
         command = [
             "/usr/bin/osascript",
             "-e",
-            'POSIX path of (choose file with prompt "Choose ExoAnchor firmware manifest")',
+            'POSIX path of (choose file with prompt "Choose ExoAnchor firmware package (ZIP or JSON)")',
         ]
     elif os.name == "nt":
         command = [
@@ -126,8 +126,9 @@ def _choose_manifest() -> str:
             (
                 "Add-Type -AssemblyName System.Windows.Forms;"
                 "$d=New-Object System.Windows.Forms.OpenFileDialog;"
-                "$d.Title='Choose ExoAnchor firmware manifest';"
-                "$d.Filter='ExoAnchor firmware|exoanchor-firmware.json|JSON|*.json';"
+                "$d.Title='Choose ExoAnchor firmware package (ZIP or JSON)';"
+                "$d.Filter='ExoAnchor firmware|*.zip;*.json|"
+                "ZIP archives|*.zip|JSON manifests|*.json';"
                 "if($d.ShowDialog() -eq 'OK'){$d.FileName}"
             ),
         ]
@@ -135,13 +136,14 @@ def _choose_manifest() -> str:
         command = [
             "zenity",
             "--file-selection",
-            "--title=Choose ExoAnchor firmware manifest",
-            "--file-filter=exoanchor-firmware.json",
-            "--file-filter=JSON files | *.json",
+            "--title=Choose ExoAnchor firmware package (ZIP or JSON)",
+            "--file-filter=ExoAnchor firmware | *.zip *.ZIP *.json *.JSON",
+            "--file-filter=ZIP archives | *.zip *.ZIP",
+            "--file-filter=JSON manifests | *.json *.JSON",
         ]
     else:
         raise ToolkitError(
-            "no native file chooser is available; paste the manifest path instead"
+            "no native file chooser is available; paste the firmware ZIP or JSON manifest path instead"
         )
     try:
         result = subprocess.run(

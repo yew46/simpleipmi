@@ -229,7 +229,15 @@ Correct the path or permissions, or restore the image from the original package,
 then rerun verification. These failures return exit code 2. Verification also
 rejects image size or SHA-256 mismatches.
 
-In the local web interface, changing the package path clears its previous
+In the local web interface, the file chooser accepts firmware ZIP archives and
+JSON manifests. On Windows and Linux (with Zenity), both formats appear in the
+default filter. Choose the release ZIP directly, or select
+`exoanchor-firmware.json` inside an extracted package. If no native chooser is
+available, paste either path into the package field. Selecting a file does not
+verify or flash it; use Verify to check the package layout, image sizes and
+SHA-256 hashes before flashing.
+
+Changing the package path clears its previous
 verification result. Verification progress and errors appear in the firmware
 summary. If you change the path while an operation is running, its result will
 not replace the summary for your new selection. Changing the package while the
